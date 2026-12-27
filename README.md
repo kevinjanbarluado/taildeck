@@ -58,8 +58,9 @@ taildeck --dir ~/Pictures
 
 ## Good to know
 
-- **Tested on:** real sending has been tried on Linux only. The macOS and Windows versions pass the automated tests, but haven't been tried with real transfers. [Reports are welcome](https://github.com/kevinjanbarluado/taildeck/issues).
-- **Receiving on macOS and Windows:** Tailscale saves files to Downloads by itself, so `g` only refreshes the list.
+- **Tested on:** real sending has been tried from Linux only. The macOS and Windows versions are built and tested automatically, but haven't been tried with real transfers. [Reports are welcome](https://github.com/kevinjanbarluado/taildeck/issues).
+- **Receiving on macOS and Windows:** the Tailscale app saves files to Downloads by itself, so `g` only refreshes the list. If you use Homebrew's Tailscale on a Mac, run `tailscale file get ~/Downloads` instead.
+- **No Downloads folder on Linux:** `g` saves into your home folder.
 - **"Permission needed" on Linux:** run `sudo tailscale set --operator=$USER` once.
 - **A device says "no file sharing":** turn on **Send Files** in the General settings of your [Tailscale admin page](https://login.tailscale.com/admin/settings/general). Tailscale only sends files between your own devices.
 - **What it can't do:** send folders, or browse files on another device.

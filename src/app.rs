@@ -53,6 +53,9 @@ pub struct App {
     state: Option<String>,
     network_error: Option<String>,
     quit_armed: bool,
+    /// Files sent and failed so far in the running job.
+    sent: usize,
+    failed: usize,
 }
 
 impl App {
@@ -70,6 +73,8 @@ impl App {
             state: None,
             network_error: None,
             quit_armed: false,
+            sent: 0,
+            failed: 0,
         }
     }
 
@@ -200,6 +205,7 @@ impl App {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
                 match result {
                     Ok(()) => {
+                        self.sent += 1;
                         self.browser.untick(&file);
                         if self.demo {
                             let text = format!("{name} → {to} (demo, not really sent)");
@@ -207,7 +213,10 @@ impl App {
                         }
                         self.tell(Kind::Good, format!("{name} → {to}"));
                     }
-                    Err(error) => self.tell(Kind::Bad, format!("{name} → {to}: {error}")),
+                    Err(error) => {
+                        self.failed += 1;
+                        self.tell(Kind::Bad, format!("{name} → {to}: {error}"));
+                    }
                 }
             }
             Event::Received(result) => {
@@ -218,7 +227,25 @@ impl App {
                     Err(error) => self.tell(Kind::Bad, error),
                 }
             }
-            Event::Finished => self.busy = None,
+            Event::Finished => {
+                self.busy = None;
+                self.sum_up();
+            }
+        }
+    }
+
+    /// Says how a job of several files went, since a failure may have
+    /// scrolled out of view.
+    fn sum_up(&mut self) {
+        let (sent, failed) = (mem::take(&mut self.sent), mem::take(&mut self.failed));
+        if self.demo || sent + failed < 2 {
+            return;
+        }
+        if failed == 0 {
+            self.tell(Kind::Good, format!("{sent} sent"));
+        } else {
+            let text = format!("{sent} sent, {failed} failed (still ticked)");
+            self.tell(Kind::Bad, text);
         }
     }
 
@@ -503,8 +530,13 @@ mod tests {
         }
         app.event(Event::Finished);
         assert_eq!(app.browser.ticked(), [dir.path().join("b.txt")]);
-        assert_eq!(app.notices[app.notices.len() - 2].text, "a.txt → laptop");
-        assert_eq!(last(&app), "b.txt → laptop: offline");
+        let texts: Vec<_> = app.notices.iter().map(|n| n.text.as_str()).collect();
+        assert!(texts.ends_with(&[
+            "a.txt → laptop",
+            "b.txt → laptop: offline",
+            "1 sent, 1 failed (still ticked)"
+        ]));
+        assert_eq!(app.notices.last().unwrap().kind, Kind::Bad);
     }
 
     #[test]
@@ -563,5 +595,23 @@ mod tests {
         assert_eq!(last(&app), "Not showing hidden files");
         press(&mut app, "/.t");
         assert_eq!(app.browser.query, ".t");
+    }
+
+    #[test]
+    fn several_sent_files_are_summed_up_per_job() {
+        let (dir, mut app) = app();
+        for _ in 0..2 {
+            press(&mut app, "s");
+            for name in ["a.txt", "b.txt"] {
+                app.event(Event::Sent {
+                    file: dir.path().join(name),
+                    to: "laptop".into(),
+                    result: Ok(()),
+                });
+            }
+            app.event(Event::Finished);
+            assert_eq!(last(&app), "2 sent");
+        }
+        assert_eq!(app.notices.last().unwrap().kind, Kind::Good);
     }
 }

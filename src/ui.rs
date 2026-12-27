@@ -12,11 +12,11 @@ use ratatui::{
     widgets::{Block, BorderType, List, ListItem, ListState, Paragraph},
 };
 
-use std::{env, path::Path};
+use std::{env, mem, path::Path};
 
 const ACCENT: Color = Color::Cyan;
 /// How many recent messages fit in the bottom panel.
-const NOTICE_ROWS: u16 = 3;
+const NOTICE_ROWS: u16 = 4;
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let [title, body, activity, keys] = Layout::vertical([
@@ -168,23 +168,53 @@ fn draw_activity(frame: &mut Frame, area: Rect, app: &App) {
         .iter()
         .map(|text| Line::from(format!("… {}", display_safe(text)).yellow()));
     let room = usize::from(NOTICE_ROWS) - app.busy.iter().len();
-    let first = app.notices.len().saturating_sub(room);
-    let lines: Vec<Line> = app.notices[first..]
+    let width = usize::from(area.width.saturating_sub(2));
+    let recent = app.notices.len().saturating_sub(room);
+    let told: Vec<Line> = app.notices[recent..]
         .iter()
-        .map(notice_line)
-        .chain(busy)
+        .flat_map(|notice| notice_lines(notice, width))
         .collect();
+    let first = told.len().saturating_sub(room);
+    let lines: Vec<Line> = told.into_iter().skip(first).chain(busy).collect();
     let block = panel("Activity".into(), false);
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-fn notice_line(notice: &Notice) -> Line<'static> {
-    let text = display_safe(&notice.text);
-    Line::from(match notice.kind {
-        Kind::Info => format!("· {text}").into(),
-        Kind::Good => format!("✓ {text}").green(),
-        Kind::Bad => format!("✗ {text}").red(),
-    })
+/// Splits text into lines that fit, at spaces where possible.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let columns = |text: &str| Span::raw(text).width();
+    let mut lines = vec![String::new()];
+    for word in text.split_inclusive(' ') {
+        let mut line = lines.pop().unwrap_or_default();
+        if !line.is_empty() && columns(&line) + columns(word.trim_end()) > width {
+            lines.push(mem::take(&mut line));
+        }
+        for c in word.chars() {
+            let c = c.to_string();
+            if c != " " && !line.is_empty() && columns(&line) + columns(&c) > width {
+                lines.push(mem::take(&mut line));
+            }
+            line += &c;
+        }
+        lines.push(line);
+    }
+    lines.iter().map(|line| line.trim_end().into()).collect()
+}
+
+fn notice_lines(notice: &Notice, width: usize) -> Vec<Line<'static>> {
+    let (symbol, style) = match notice.kind {
+        Kind::Info => ("·", Style::new()),
+        Kind::Good => ("✓", Style::new().green()),
+        Kind::Bad => ("✗", Style::new().red()),
+    };
+    wrap(&display_safe(&notice.text), width.saturating_sub(2))
+        .into_iter()
+        .enumerate()
+        .map(|(n, text)| {
+            let start = if n == 0 { symbol } else { " " };
+            Line::styled(format!("{start} {text}"), style)
+        })
+        .collect()
 }
 
 fn draw_keys(frame: &mut Frame, area: Rect, app: &App) {
@@ -410,5 +440,30 @@ mod tests {
         );
         assert_eq!(shorten("/home/samuel"), "/home/samuel");
         assert_eq!(short_path(Path::new("/etc"), None), "/etc");
+    }
+
+    #[test]
+    fn long_errors_are_shown_in_full() {
+        let (dir, mut app) = app(&["holiday-photo.jpg"], &[("laptop", true)]);
+        press(&mut app, " s");
+        app.event(Event::Sent {
+            file: dir.path().join("holiday-photo.jpg"),
+            to: "laptop".into(),
+            result: Err("Permission needed. Run once: sudo tailscale set --operator=$USER".into()),
+        });
+        app.event(Event::Finished);
+        let screen = screen(&app, 80, 24);
+        assert!(screen.contains("✗ holiday-photo.jpg"), "{screen}");
+        assert!(screen.contains("--operator=$USER"), "{screen}");
+    }
+
+    #[test]
+    fn wrapping_keeps_every_word() {
+        assert_eq!(wrap("one two three", 8), ["one two", "three"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("日本語", 4), ["日本", "語"]);
+        assert_eq!(wrap("", 4), [""]);
+        // No room at all must not loop forever.
+        assert_eq!(wrap("ab", 0), ["a", "b"]);
     }
 }

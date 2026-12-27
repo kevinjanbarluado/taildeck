@@ -47,7 +47,9 @@ struct Peer {
     #[serde(rename = "Online")]
     online: bool,
     #[serde(rename = "TaildropTarget")]
-    taildrop: i64,
+    taildrop: Option<i64>,
+    #[serde(rename = "NoFileSharingReason")]
+    refusal: String,
 }
 
 impl From<Peer> for Device {
@@ -64,8 +66,11 @@ impl From<Peer> for Device {
             .into_iter()
             .find(|a| a.parse::<Ipv4Addr>().is_ok())
             .unwrap_or_default();
+        // Tailscale before 1.82 doesn't say, so let the user try.
+        let ready = peer.taildrop.is_none_or(|t| t == TAILDROP_AVAILABLE);
+        let can_receive = peer.online && ready && peer.refusal.is_empty() && !address.is_empty();
         Device {
-            can_receive: peer.online && peer.taildrop == TAILDROP_AVAILABLE && !address.is_empty(),
+            can_receive,
             id: peer.id,
             name,
             os: peer.os,
@@ -173,5 +178,18 @@ mod tests {
     #[test]
     fn control_characters_are_replaced() {
         assert_eq!(display_safe("a\u{1b}[31m"), "a�[31m");
+    }
+
+    #[test]
+    fn older_tailscale_without_taildrop_field_can_still_try() {
+        let peer = |reason: &str| {
+            let json = format!(
+                r#"{{"BackendState": "Running", "Peer": {{"k": {{"ID": "1", "HostName": "nas",
+                "Online": true, "TailscaleIPs": ["100.64.0.9"], "NoFileSharingReason": "{reason}"}}}}}}"#
+            );
+            parse_status(&json).unwrap().devices.remove(0)
+        };
+        assert!(peer("").can_receive);
+        assert!(!peer("owned by someone else").can_receive);
     }
 }

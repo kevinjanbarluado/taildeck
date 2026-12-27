@@ -202,8 +202,16 @@ impl Backend for Cli {
     }
 
     fn receive(&self, into: &Path) -> Result<String> {
-        if self.platform != Platform::Linux {
-            return Ok("Tailscale saves received files to your Downloads folder by itself".into());
+        match self.platform {
+            Platform::Linux => {}
+            Platform::MacOs => {
+                return Ok("The Tailscale app saves files to Downloads by itself. \
+                    If you use Homebrew's Tailscale, run: tailscale file get ~/Downloads"
+                    .into());
+            }
+            Platform::Windows => {
+                return Ok("Tailscale saves files to Downloads by itself".into());
+            }
         }
         let before = count_entries(into);
         let mut arguments: Vec<OsString> = ["file", "get", "--conflict=rename"]
@@ -261,6 +269,11 @@ mod tests {
             let cli = Cli::for_platform("/nowhere/tailscale".into(), platform);
             let message = cli.receive(Path::new("/tmp")).unwrap();
             assert!(message.contains("Downloads"), "{message}");
+            // Homebrew's Tailscale on a Mac keeps them until asked.
+            assert_eq!(
+                message.contains("tailscale file get"),
+                platform == Platform::MacOs
+            );
         }
     }
 
