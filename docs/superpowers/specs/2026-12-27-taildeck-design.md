@@ -3,7 +3,7 @@
 Status: approach and design approved in conversation, 2026-12-27.
 
 ## Intent
-A small, polished terminal app for sending and collecting files over Tailscale on Linux. It is a portfolio piece that should also be useful day to day.
+A small, polished terminal app for sending and collecting files over Tailscale on Linux, macOS and Windows. It is a portfolio piece that should also be useful day to day.
 
 ## Goals
 - Show devices, with online state, system and address.
@@ -14,7 +14,7 @@ A small, polished terminal app for sending and collecting files over Tailscale o
 - Tests, and a README with a demo recording.
 
 ## Non-goals (first version)
-Folder sending, login, Tailscale settings, browsing another device's disk, Windows and macOS.
+Folder sending, login, Tailscale settings, browsing another device's disk, installers, code signing.
 
 ## Failure even if it "works"
 Losing or overwriting a file, freezing during a transfer, or leaking real device names in published screenshots.
@@ -55,6 +55,14 @@ Tab switches panes; arrows or j/k move; Enter opens a folder; Backspace goes up;
 - Quitting mid-transfer needs a second `q`, which stops the transfer.
 - Ticks survive searching but clear on changing folder. Hidden files are not shown.
 - Devices refresh every 5 seconds without moving the selection off the chosen device.
+
+## Platforms (added 2026-12-27 at the user's request)
+- Release archives for Linux x86-64 (static), macOS arm64 and x86-64, and Windows x86-64, with SHA-256 checksums, built by GitHub Actions from a `v*` tag.
+- Linux: `g` runs `tailscale file get`. macOS and Windows: Tailscale's docs say received files go to Downloads by themselves, so `g` says that and refreshes the file list.
+- macOS: look for `tailscale` on PATH, then `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, with `TAILSCALE_BE_CLI=1`. Send the file through standard input (`--name <name> -`), since the App Store build may not be allowed to read the file itself.
+- Windows: look on PATH, then `C:\Program Files\Tailscale\tailscale.exe`.
+- Tailscale's docs only show `file cp` for Linux. Real sending on macOS and Windows is untested here, and the README must say so.
+- Builds are unsigned, so macOS and Windows may warn on first launch.
 
 ## Left to the builder
 Colours, spacing and exact wording not fixed by the plan.
