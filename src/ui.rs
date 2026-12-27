@@ -12,6 +12,8 @@ use ratatui::{
     widgets::{Block, BorderType, List, ListItem, ListState, Paragraph},
 };
 
+use std::{env, path::Path};
+
 const ACCENT: Color = Color::Cyan;
 /// How many recent messages fit in the bottom panel.
 const NOTICE_ROWS: u16 = 3;
@@ -114,7 +116,8 @@ fn draw_files(frame: &mut Frame, area: Rect, app: &App) {
     let focused = app.pane == Pane::Files;
     let browser = &app.browser;
     let entries = browser.visible();
-    let mut block = panel(display_safe(&browser.dir.to_string_lossy()), focused);
+    let dir = short_path(&browser.dir, env::home_dir().as_deref());
+    let mut block = panel(display_safe(&dir), focused);
     if app.searching || !browser.query.is_empty() {
         let end = if app.searching { "▏" } else { "" };
         let query = format!(" /{}{end} ", display_safe(&browser.query));
@@ -207,6 +210,15 @@ fn draw_keys(frame: &mut Frame, area: Rect, app: &App) {
         ]
     });
     frame.render_widget(Line::from_iter(spans), area);
+}
+
+/// Writes the home folder as `~`.
+fn short_path(dir: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| dir.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => dir.to_string_lossy().into_owned(),
+    }
 }
 
 fn size(bytes: u64) -> String {
@@ -385,5 +397,18 @@ mod tests {
             let text = cell.symbol().chars().all(|c| c.is_ascii_graphic());
             assert!(!text || cell.fg != Color::DarkGray, "{}", cell.symbol());
         }
+    }
+
+    #[test]
+    fn home_is_shortened() {
+        let home = Path::new("/home/sam");
+        let shorten = |dir: &str| short_path(Path::new(dir), Some(home));
+        assert_eq!(shorten("/home/sam"), "~");
+        assert_eq!(
+            shorten("/home/sam/Downloads"),
+            format!("~{}Downloads", std::path::MAIN_SEPARATOR)
+        );
+        assert_eq!(shorten("/home/samuel"), "/home/samuel");
+        assert_eq!(short_path(Path::new("/etc"), None), "/etc");
     }
 }
