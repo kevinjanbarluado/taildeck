@@ -53,7 +53,7 @@ Tab switches panes; arrows or j/k move; Enter opens a folder; Backspace goes up;
 - Only online devices with `TaildropTarget` 1 can receive.
 - One transfer job at a time, on a background thread. Each file is reported separately; one failure doesn't stop the rest.
 - Quitting mid-transfer needs a second `q`, which stops the transfer.
-- Ticks survive searching but clear on changing folder. Hidden files are not shown.
+- Ticks survive searching but clear on changing folder. Hidden files are not shown unless `.` turns them on.
 - Devices refresh every 5 seconds without moving the selection off the chosen device.
 
 ## Platforms (added 2026-12-27 at the user's request)

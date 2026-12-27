@@ -193,10 +193,11 @@ fn draw_keys(frame: &mut Frame, area: Rect, app: &App) {
             ("s", "send"),
             ("g", "get"),
             ("/", "search"),
+            (".", "hidden"),
             ("Tab", "switch"),
+            ("q", "quit"),
             ("Enter", "open"),
             ("Bksp", "up"),
-            ("q", "quit"),
         ]
     };
     let spans = keys.iter().flat_map(|(key, does)| {
@@ -295,6 +296,7 @@ mod tests {
             "2.0 KB",
             "s send",
             "g get",
+            ". hidden",
             "q quit",
         ] {
             assert!(screen.contains(text), "no {text:?} in\n{screen}");

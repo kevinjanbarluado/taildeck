@@ -14,16 +14,17 @@ pub struct Entry {
     pub size: u64,
 }
 
-/// Folders first, then files, by name. Leaves out hidden files, special files
-/// such as pipes, and anything that can't be read.
-pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
+/// Folders first, then files, by name. Leaves out special files such as
+/// pipes, anything that can't be read and, unless asked, hidden files.
+pub fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
     let mut entries: Vec<Entry> = fs::read_dir(dir)?
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             let info = fs::metadata(&path).ok()?;
-            let wanted = !name.starts_with('.') && (info.is_dir() || info.is_file());
+            let wanted =
+                (show_hidden || !name.starts_with('.')) && (info.is_dir() || info.is_file());
             wanted.then(|| Entry {
                 path,
                 name,
@@ -43,17 +44,19 @@ pub struct Browser {
     pub cursor: usize,
     entries: Vec<Entry>,
     ticks: BTreeSet<PathBuf>,
+    show_hidden: bool,
 }
 
 impl Browser {
     pub fn open(dir: PathBuf) -> io::Result<Browser> {
         let dir = std::path::absolute(dir)?;
         Ok(Browser {
-            entries: list(&dir)?,
+            entries: list(&dir, false)?,
             dir,
             query: String::new(),
             cursor: 0,
             ticks: BTreeSet::new(),
+            show_hidden: false,
         })
     }
 
@@ -99,6 +102,16 @@ impl Browser {
         self.cursor = 0;
     }
 
+    pub fn show_hidden(&self) -> bool {
+        self.show_hidden
+    }
+
+    pub fn set_show_hidden(&mut self, show: bool) -> io::Result<()> {
+        self.show_hidden = show;
+        // Also unticks files that are no longer listed.
+        self.reload()
+    }
+
     pub fn move_cursor(&mut self, by: isize) {
         let last = self.visible().len().saturating_sub(1);
         self.cursor = self.cursor.saturating_add_signed(by).min(last);
@@ -125,7 +138,7 @@ impl Browser {
     /// Reads the folder again, keeping the cursor and ticks where possible.
     pub fn reload(&mut self) -> io::Result<()> {
         let current = self.current();
-        self.entries = list(&self.dir)?;
+        self.entries = list(&self.dir, self.show_hidden)?;
         let entries = &self.entries;
         self.ticks.retain(|t| entries.iter().any(|e| e.path == *t));
         self.move_cursor(0);
@@ -137,7 +150,7 @@ impl Browser {
 
     fn change_to(&mut self, dir: PathBuf) -> io::Result<()> {
         // Read it first, so that a failure leaves everything as it was.
-        self.entries = list(&dir)?;
+        self.entries = list(&dir, self.show_hidden)?;
         self.dir = dir;
         self.clear_ticks();
         self.set_query(String::new());
@@ -188,7 +201,7 @@ mod tests {
     #[test]
     fn hidden_files_are_skipped() {
         let dir = folder();
-        let entries = list(dir.path()).unwrap();
+        let entries = list(dir.path(), false).unwrap();
         assert!(entries.iter().all(|e| e.name != ".hidden"));
         assert_eq!(entries[1].size, 5);
     }
@@ -287,5 +300,29 @@ mod tests {
         browser.reload().unwrap();
         assert_eq!(names(&browser), ["music", "Apple.txt", "new.txt"]);
         assert!(browser.ticked().is_empty());
+    }
+
+    #[test]
+    fn hidden_files_can_be_shown_and_hidden() {
+        let dir = folder();
+        let mut browser = browser(&dir);
+        browser.set_show_hidden(true).unwrap();
+        assert_eq!(names(&browser), ["music", ".hidden", "Apple.txt", "b.txt"]);
+        put_cursor_on(&mut browser, ".hidden");
+        browser.toggle();
+        browser.set_show_hidden(false).unwrap();
+        assert_eq!(names(&browser), ["music", "Apple.txt", "b.txt"]);
+        // Otherwise a file nobody can see would still be sent.
+        assert!(browser.ticked().is_empty());
+    }
+
+    #[test]
+    fn hidden_files_stay_shown_in_the_next_folder() {
+        let dir = folder();
+        fs::write(dir.path().join("music/.cover"), "").unwrap();
+        let mut browser = browser(&dir);
+        browser.set_show_hidden(true).unwrap();
+        browser.enter().unwrap();
+        assert_eq!(names(&browser), [".cover", "song.ogg"]);
     }
 }

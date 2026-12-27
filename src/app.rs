@@ -112,6 +112,17 @@ impl App {
                 self.check_folder(result);
                 return Some(Action::Refresh);
             }
+            KeyCode::Char('.') => {
+                let show = !self.browser.show_hidden();
+                let result = self.browser.set_show_hidden(show);
+                self.check_folder(result);
+                let text = if show {
+                    "Showing hidden files"
+                } else {
+                    "Not showing hidden files"
+                };
+                self.tell(Kind::Info, text);
+            }
             KeyCode::Char('/') => {
                 self.pane = Pane::Files;
                 self.searching = true;
@@ -538,5 +549,19 @@ mod tests {
         });
         assert_eq!(last(&app), "a.txt → phone (demo, not really sent)");
         assert_eq!(app.notices.last().unwrap().kind, Kind::Info);
+    }
+
+    #[test]
+    fn dot_shows_and_hides_hidden_files() {
+        let (dir, mut app) = app();
+        fs::write(dir.path().join(".secret"), "").unwrap();
+        press(&mut app, ".");
+        assert_eq!(app.browser.visible().len(), 4);
+        assert_eq!(last(&app), "Showing hidden files");
+        press(&mut app, ".");
+        assert_eq!(app.browser.visible().len(), 3);
+        assert_eq!(last(&app), "Not showing hidden files");
+        press(&mut app, "/.t");
+        assert_eq!(app.browser.query, ".t");
     }
 }
