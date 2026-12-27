@@ -1,0 +1,362 @@
+//! Draws the app. Reads the state and never changes it.
+
+use crate::{
+    app::{App, Kind, Notice, Pane},
+    model::display_safe,
+};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    style::{Color, Modifier, Style, Stylize},
+    text::{Line, Span},
+    widgets::{Block, BorderType, List, ListItem, ListState, Paragraph},
+};
+
+const ACCENT: Color = Color::Cyan;
+/// How many recent messages fit in the bottom panel.
+const NOTICE_ROWS: u16 = 3;
+
+pub fn draw(frame: &mut Frame, app: &App) {
+    let [title, body, activity, keys] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(NOTICE_ROWS + 2),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
+    let [devices, files] =
+        Layout::horizontal([Constraint::Percentage(38), Constraint::Percentage(62)]).areas(body);
+    draw_title(frame, title, app);
+    draw_devices(frame, devices, app);
+    draw_files(frame, files, app);
+    draw_activity(frame, activity, app);
+    draw_keys(frame, keys, app);
+}
+
+fn panel(title: String, focused: bool) -> Block<'static> {
+    let border = if focused {
+        Style::new().fg(ACCENT)
+    } else {
+        Style::new().fg(Color::DarkGray)
+    };
+    let mut title = Span::from(format!(" {title} "));
+    if focused {
+        title = title.fg(ACCENT).bold();
+    }
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(border)
+        .title(title)
+}
+
+fn highlight(focused: bool) -> Style {
+    if focused {
+        Style::new().bg(Color::Indexed(238)).bold()
+    } else {
+        Style::new().add_modifier(Modifier::BOLD)
+    }
+}
+
+fn draw_title(frame: &mut Frame, area: Rect, app: &App) {
+    let status = app.status();
+    let (symbol, color) = if status == "connected" {
+        ("●", Color::Green)
+    } else {
+        ("○", Color::Yellow)
+    };
+    frame.render_widget(
+        Line::from(" TailDeck".bold().fg(ACCENT)).left_aligned(),
+        area,
+    );
+    frame.render_widget(
+        Line::from(format!("{symbol} {status} ").fg(color)).right_aligned(),
+        area,
+    );
+}
+
+fn draw_devices(frame: &mut Frame, area: Rect, app: &App) {
+    let focused = app.pane == Pane::Devices;
+    let block = panel("Devices".into(), focused);
+    if app.devices.is_empty() {
+        let hint = Paragraph::new("No devices to show").dark_gray();
+        return frame.render_widget(hint.block(block), area);
+    }
+    let rows = app.devices.iter().map(|device| {
+        let name = display_safe(&device.name);
+        let mut row = if device.online {
+            vec!["● ".green(), name.into()]
+        } else {
+            vec!["○ ".dark_gray(), name.dark_gray()]
+        };
+        row.push(format!("  {}", display_safe(&device.os)).dark_gray());
+        if device.online && !device.can_receive {
+            row.push("  no file sharing".yellow());
+        }
+        ListItem::new(Line::from(row))
+    });
+    let mut block = block;
+    if let Some(device) = app.selected().map(|place| &app.devices[place]) {
+        block = block.title_bottom(format!(" {} ", display_safe(&device.address)).dark_gray());
+    }
+    let list = List::new(rows)
+        .block(block)
+        .highlight_symbol("› ")
+        .highlight_style(highlight(focused));
+    let mut state = ListState::default().with_selected(app.selected());
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn draw_files(frame: &mut Frame, area: Rect, app: &App) {
+    let focused = app.pane == Pane::Files;
+    let browser = &app.browser;
+    let entries = browser.visible();
+    let mut block = panel(display_safe(&browser.dir.to_string_lossy()), focused);
+    if app.searching || !browser.query.is_empty() {
+        let end = if app.searching { "▏" } else { "" };
+        let query = format!(" /{}{end} ", display_safe(&browser.query));
+        block = block.title_bottom(query.yellow());
+    }
+    let ticked = browser.ticked().len();
+    if ticked > 0 {
+        block =
+            block.title_bottom(Line::from(format!(" {ticked} ticked ").green()).right_aligned());
+    }
+    if entries.is_empty() {
+        let hint = if browser.query.is_empty() {
+            "Nothing here"
+        } else {
+            "No matches"
+        };
+        return frame.render_widget(Paragraph::new(hint).dark_gray().block(block), area);
+    }
+    let rows = entries.iter().map(|entry| {
+        let name = display_safe(&entry.name);
+        ListItem::new(Line::from(if entry.is_dir {
+            vec!["    ".into(), format!("{name}/").blue()]
+        } else if browser.is_ticked(&entry.path) {
+            vec![
+                "[x] ".green(),
+                name.green(),
+                format!("  {}", size(entry.size)).dark_gray(),
+            ]
+        } else {
+            vec![
+                "[ ] ".dark_gray(),
+                name.into(),
+                format!("  {}", size(entry.size)).dark_gray(),
+            ]
+        }))
+    });
+    let list = List::new(rows)
+        .block(block)
+        .highlight_symbol("› ")
+        .highlight_style(highlight(focused));
+    let mut state = ListState::default().with_selected(Some(browser.cursor));
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn draw_activity(frame: &mut Frame, area: Rect, app: &App) {
+    let busy = app
+        .busy
+        .iter()
+        .map(|text| Line::from(format!("… {}", display_safe(text)).yellow()));
+    let room = usize::from(NOTICE_ROWS) - app.busy.iter().len();
+    let first = app.notices.len().saturating_sub(room);
+    let lines: Vec<Line> = app.notices[first..]
+        .iter()
+        .map(notice_line)
+        .chain(busy)
+        .collect();
+    let block = panel("Activity".into(), false);
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn notice_line(notice: &Notice) -> Line<'static> {
+    let text = display_safe(&notice.text);
+    Line::from(match notice.kind {
+        Kind::Info => format!("· {text}").into(),
+        Kind::Good => format!("✓ {text}").green(),
+        Kind::Bad => format!("✗ {text}").red(),
+    })
+}
+
+fn draw_keys(frame: &mut Frame, area: Rect, app: &App) {
+    let keys: &[(&str, &str)] = if app.searching {
+        &[("type", "to search"), ("Enter", "keep"), ("Esc", "clear")]
+    } else {
+        &[
+            ("Space", "tick"),
+            ("s", "send"),
+            ("g", "get"),
+            ("/", "search"),
+            ("Tab", "switch"),
+            ("Enter", "open"),
+            ("Bksp", "up"),
+            ("q", "quit"),
+        ]
+    };
+    let spans = keys.iter().flat_map(|(key, does)| {
+        [
+            format!(" {key}").fg(ACCENT).bold(),
+            format!(" {does} ").dark_gray(),
+        ]
+    });
+    frame.render_widget(Line::from_iter(spans), area);
+}
+
+fn size(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = "B";
+    for next in ["KB", "MB", "GB", "TB"] {
+        if value < 1024.0 {
+            break;
+        }
+        value /= 1024.0;
+        unit = next;
+    }
+    format!("{value:.1} {unit}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        files::Browser,
+        model::{Device, Network},
+        worker::Event,
+    };
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    };
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn app(files: &[&str], devices: &[(&str, bool)]) -> (TempDir, App) {
+        let dir = tempfile::tempdir().unwrap();
+        for name in files {
+            fs::write(dir.path().join(name), vec![0; 2048]).unwrap();
+        }
+        let browser = Browser::open(dir.path().to_path_buf()).unwrap();
+        let mut app = App::new(browser, dir.path().to_path_buf());
+        app.event(Event::Network(Ok(Network {
+            state: "Running".into(),
+            devices: devices
+                .iter()
+                .map(|(name, online)| Device {
+                    id: name.to_string(),
+                    name: name.to_string(),
+                    os: "linux".into(),
+                    address: "100.64.0.2".into(),
+                    online: *online,
+                    can_receive: *online,
+                })
+                .collect(),
+        })));
+        (dir, app)
+    }
+
+    fn screen(app: &App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        buffer
+            .content
+            .chunks(width as usize)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n")
+            .collect()
+    }
+
+    fn press(app: &mut App, keys: &str) {
+        for key in keys.chars() {
+            app.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+        }
+    }
+
+    #[test]
+    fn shows_devices_files_and_keys() {
+        let (_dir, mut app) = app(&["photo.jpg"], &[("laptop", true), ("server", false)]);
+        press(&mut app, " ");
+        let screen = screen(&app, 80, 24);
+        for text in [
+            "TailDeck",
+            "connected",
+            "● laptop",
+            "○ server",
+            "[x] photo.jpg",
+            "2.0 KB",
+            "s send",
+            "g get",
+            "q quit",
+        ] {
+            assert!(screen.contains(text), "no {text:?} in\n{screen}");
+        }
+    }
+
+    #[test]
+    fn tiny_terminal_does_not_panic() {
+        let (_dir, app) = app(&["photo.jpg"], &[("laptop", true)]);
+        for (width, height) in [(1, 1), (20, 5), (200, 2), (3, 60)] {
+            screen(&app, width, height);
+        }
+    }
+
+    #[test]
+    fn empty_lists_show_hints() {
+        let (_dir, mut app) = app(&[], &[]);
+        let empty = screen(&app, 80, 24);
+        assert!(empty.contains("No devices"), "{empty}");
+        assert!(empty.contains("Nothing here"), "{empty}");
+        press(&mut app, "/zzz");
+        let searched = screen(&app, 80, 24);
+        assert!(searched.contains("No matches"), "{searched}");
+        assert!(searched.contains("/zzz"), "{searched}");
+    }
+
+    #[test]
+    fn control_characters_are_not_drawn() {
+        let (_dir, mut app) = app(&[], &[("evil\u{1b}[31mname", true)]);
+        press(&mut app, "s");
+        let screen = screen(&app, 80, 24);
+        assert!(screen.contains("evil�[31mname"), "{screen}");
+        assert!(!screen.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn latest_results_are_shown() {
+        let (dir, mut app) = app(&["a.txt"], &[("laptop", true)]);
+        press(&mut app, " s");
+        assert!(screen(&app, 80, 24).contains("Sending 1 file to laptop"));
+        app.event(Event::Sent {
+            file: dir.path().join("a.txt"),
+            to: "laptop".into(),
+            result: Ok(()),
+        });
+        app.event(Event::Finished);
+        let screen = screen(&app, 80, 24);
+        assert!(screen.contains("✓ a.txt → laptop"), "{screen}");
+        assert!(!screen.contains("Sending"), "{screen}");
+    }
+
+    #[test]
+    fn cursor_is_scrolled_into_view() {
+        let names: Vec<String> = (10..90).map(|n| format!("file-{n}.txt")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (_dir, mut app) = app(&names, &[]);
+        app.browser.move_cursor(79);
+        assert!(screen(&app, 80, 24).contains("file-89.txt"));
+    }
+
+    #[test]
+    fn sizes_are_readable() {
+        assert_eq!(size(0), "0 B");
+        assert_eq!(size(1023), "1023 B");
+        assert_eq!(size(1536), "1.5 KB");
+        assert_eq!(size(5 * 1024 * 1024), "5.0 MB");
+        assert_eq!(size(u64::MAX), "16777216.0 TB");
+    }
+}
