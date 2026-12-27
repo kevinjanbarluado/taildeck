@@ -40,6 +40,8 @@ pub struct App {
     pub devices: Vec<Device>,
     pub pane: Pane,
     pub searching: bool,
+    /// Nothing is really sent, and the screen has to say so.
+    pub demo: bool,
     /// What the running job is doing, if there is one.
     pub busy: Option<String>,
     /// Everything we told the user, newest last.
@@ -60,6 +62,7 @@ impl App {
             devices: Vec::new(),
             pane: Pane::Files,
             searching: false,
+            demo: false,
             busy: None,
             notices: Vec::new(),
             downloads,
@@ -187,6 +190,10 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.browser.untick(&file);
+                        if self.demo {
+                            let text = format!("{name} → {to} (demo, not really sent)");
+                            return self.tell(Kind::Info, text);
+                        }
                         self.tell(Kind::Good, format!("{name} → {to}"));
                     }
                     Err(error) => self.tell(Kind::Bad, format!("{name} → {to}: {error}")),
@@ -518,5 +525,18 @@ mod tests {
         app.event(Event::Received(Ok("Saved".into())));
         assert_eq!(app.browser.visible().len(), 4);
         assert_eq!(last(&app), "Saved");
+    }
+
+    #[test]
+    fn demo_never_claims_a_file_was_sent() {
+        let (_dir, mut app) = app();
+        app.demo = true;
+        app.event(Event::Sent {
+            file: "/x/a.txt".into(),
+            to: "phone".into(),
+            result: Ok(()),
+        });
+        assert_eq!(last(&app), "a.txt → phone (demo, not really sent)");
+        assert_eq!(app.notices.last().unwrap().kind, Kind::Info);
     }
 }

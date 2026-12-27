@@ -39,7 +39,7 @@ fn panel(title: String, focused: bool) -> Block<'static> {
     } else {
         Style::new().fg(Color::DarkGray)
     };
-    let mut title = Span::from(format!(" {title} "));
+    let mut title = Span::from(format!(" {title} ")).gray();
     if focused {
         title = title.fg(ACCENT).bold();
     }
@@ -58,6 +58,10 @@ fn highlight(focused: bool) -> Style {
 }
 
 fn draw_title(frame: &mut Frame, area: Rect, app: &App) {
+    if app.demo {
+        let label = " DEMO: nothing is really sent ".black().on_yellow().bold();
+        frame.render_widget(Line::from(label).centered(), area);
+    }
     let status = app.status();
     let (symbol, color) = if status == "connected" {
         ("●", Color::Green)
@@ -78,7 +82,7 @@ fn draw_devices(frame: &mut Frame, area: Rect, app: &App) {
     let focused = app.pane == Pane::Devices;
     let block = panel("Devices".into(), focused);
     if app.devices.is_empty() {
-        let hint = Paragraph::new("No devices to show").dark_gray();
+        let hint = Paragraph::new("No devices to show").gray();
         return frame.render_widget(hint.block(block), area);
     }
     let rows = app.devices.iter().map(|device| {
@@ -86,9 +90,9 @@ fn draw_devices(frame: &mut Frame, area: Rect, app: &App) {
         let mut row = if device.online {
             vec!["● ".green(), name.into()]
         } else {
-            vec!["○ ".dark_gray(), name.dark_gray()]
+            vec!["○ ".gray(), name.gray()]
         };
-        row.push(format!("  {}", display_safe(&device.os)).dark_gray());
+        row.push(format!("  {}", display_safe(&device.os)).gray());
         if device.online && !device.can_receive {
             row.push("  no file sharing".yellow());
         }
@@ -96,7 +100,7 @@ fn draw_devices(frame: &mut Frame, area: Rect, app: &App) {
     });
     let mut block = block;
     if let Some(device) = app.selected().map(|place| &app.devices[place]) {
-        block = block.title_bottom(format!(" {} ", display_safe(&device.address)).dark_gray());
+        block = block.title_bottom(format!(" {} ", display_safe(&device.address)).gray());
     }
     let list = List::new(rows)
         .block(block)
@@ -127,7 +131,7 @@ fn draw_files(frame: &mut Frame, area: Rect, app: &App) {
         } else {
             "No matches"
         };
-        return frame.render_widget(Paragraph::new(hint).dark_gray().block(block), area);
+        return frame.render_widget(Paragraph::new(hint).gray().block(block), area);
     }
     let rows = entries.iter().map(|entry| {
         let name = display_safe(&entry.name);
@@ -137,13 +141,13 @@ fn draw_files(frame: &mut Frame, area: Rect, app: &App) {
             vec![
                 "[x] ".green(),
                 name.green(),
-                format!("  {}", size(entry.size)).dark_gray(),
+                format!("  {}", size(entry.size)).gray(),
             ]
         } else {
             vec![
-                "[ ] ".dark_gray(),
+                "[ ] ".gray(),
                 name.into(),
-                format!("  {}", size(entry.size)).dark_gray(),
+                format!("  {}", size(entry.size)).gray(),
             ]
         }))
     });
@@ -198,7 +202,7 @@ fn draw_keys(frame: &mut Frame, area: Rect, app: &App) {
     let spans = keys.iter().flat_map(|(key, does)| {
         [
             format!(" {key}").fg(ACCENT).bold(),
-            format!(" {does} ").dark_gray(),
+            format!(" {does} ").gray(),
         ]
     });
     frame.render_widget(Line::from_iter(spans), area);
@@ -358,5 +362,26 @@ mod tests {
         assert_eq!(size(1536), "1.5 KB");
         assert_eq!(size(5 * 1024 * 1024), "5.0 MB");
         assert_eq!(size(u64::MAX), "16777216.0 TB");
+    }
+
+    #[test]
+    fn demo_is_labelled() {
+        let (_dir, mut app) = app(&[], &[]);
+        let label = "DEMO: nothing is really sent";
+        assert!(!screen(&app, 80, 24).contains(label));
+        app.demo = true;
+        assert!(screen(&app, 80, 24).contains(label));
+    }
+
+    #[test]
+    fn text_is_never_dark_gray() {
+        // Many themes make it almost the same colour as the background.
+        let (_dir, app) = app(&["a.txt"], &[("laptop", true), ("server", false)]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        for cell in &terminal.backend().buffer().content {
+            let text = cell.symbol().chars().all(|c| c.is_ascii_graphic());
+            assert!(!text || cell.fg != Color::DarkGray, "{}", cell.symbol());
+        }
     }
 }

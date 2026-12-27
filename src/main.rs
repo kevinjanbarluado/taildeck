@@ -49,7 +49,8 @@ fn main() -> Result<()> {
     } else {
         Arc::new(Cli::detect())
     };
-    let app = App::new(browser, downloads);
+    let mut app = App::new(browser, downloads);
+    app.demo = options.demo;
     let result = ratatui::run(|terminal| run(terminal, app, &backend));
     // Also after an error, so no transfer outlives the app.
     backend.cancel();
